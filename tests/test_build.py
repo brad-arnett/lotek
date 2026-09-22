@@ -10,6 +10,8 @@ from lotek.lib.init import init
 from lotek.lib.config.dirs import Dirs
 from lotek.lib.config.site_config import load_config
 from lotek.lib.build import build
+import lotek.lib.content.pages as pages_module
+from lotek.lib.content.report import RenderReport
 from lotek.lib.content.posts import load_posts
 from lotek.lib.content.index import generate_index_landing
 from lotek.lib.content.static import wipe_and_copy_to_output_dir
@@ -219,13 +221,51 @@ class TestFullBuild(unittest.TestCase):
         self, mock_robots, mock_rss, mock_idx, mock_posts, mock_pages, mock_load, mock_wipe
     ):
         mock_load.return_value = []
-        build(self.dirs, self.config)
+        mock_posts.return_value = RenderReport([], 0)
+        mock_pages.return_value = RenderReport([], 0)
+        self.assertEqual(build(self.dirs, self.config), 0)
         mock_load.assert_called_once()
         mock_idx.assert_called_once()
         mock_rss.assert_called_once()
         mock_robots.assert_called_once()
         mock_posts.assert_called_once()
         mock_pages.assert_called_once()
+
+    @patch("lotek.lib.build.wipe_and_copy_to_output_dir")
+    @patch("lotek.lib.build.load_posts")
+    @patch("lotek.lib.build.generate_pages_parallel")
+    @patch("lotek.lib.build.generate_posts_parallel")
+    @patch("lotek.lib.build.generate_index_landing")
+    @patch("lotek.lib.build.generate_rss")
+    @patch("lotek.lib.build.generate_robots")
+    def test_build_reports_failure(
+        self, mock_robots, mock_rss, mock_idx, mock_posts, mock_pages, mock_load, mock_wipe
+    ):
+        """a render failure must surface as a non-zero exit, not a quiet pass"""
+        mock_load.return_value = []
+        mock_posts.return_value = RenderReport([], 0)
+        mock_pages.return_value = RenderReport([], 1)
+        self.assertEqual(build(self.dirs, self.config), 1)
+
+    def test_build_omits_unrendered_content_from_sitemap(self):
+        """a page that fails to render must not be advertised as a live URL"""
+        (self.dirs.CONTENT_PAGES / "broken.md").write_text(
+            "---\ntitle: Broken\n---\n\nboom\n"
+        )
+        real_md_to_html = pages_module.md_to_html
+
+        def fail_on_broken(dirs, body, config):
+            if "boom" in body:
+                raise RuntimeError("pandoc died")
+            return real_md_to_html(dirs, body, config)
+
+        with patch.object(pages_module, "md_to_html", side_effect=fail_on_broken):
+            rc = build(self.dirs, self.config)
+
+        self.assertEqual(rc, 1)
+        sitemap = (self.dirs.OUTPUT / "sitemap.xml").read_text()
+        self.assertIn("/about.html", sitemap)
+        self.assertNotIn("/broken.html", sitemap)
 
 
 if __name__ == "__main__":

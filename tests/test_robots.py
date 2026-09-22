@@ -99,6 +99,36 @@ class TestSitemapURL(unittest.TestCase):
         self.assertIn("<urlset", content)
         self.assertIn("</urlset>", content)
 
+    def test_sitemap_includes_pages(self):
+        """Pages live at the site root, not under /posts/."""
+        posts = [{"slug": "2026-06-15-hello", "date": "2026-06-15"}]
+        pages = [{"slug": "about", "date": "2026-06-15"}]
+        sitemap_url(posts, self.test_output, self.config, pages)
+
+        content = (self.test_output / "sitemap.xml").read_text()
+        self.assertIn(f"{self.config.site.url}/posts/2026-06-15-hello.html", content)
+        self.assertIn(f"<loc>{self.config.site.url}/about.html</loc>", content)
+
+    def test_sitemap_omits_lastmod_when_undated(self):
+        """A page with no date still gets listed, just without <lastmod>."""
+        pages = [{"slug": "about", "date": ""}]
+        sitemap_url([], self.test_output, self.config, pages)
+
+        content = (self.test_output / "sitemap.xml").read_text()
+        self.assertIn(
+            f"<url><loc>{self.config.site.url}/about.html</loc></url>", content
+        )
+        self.assertNotIn("<lastmod></lastmod>", content)
+
+    def test_sitemap_without_pages_is_unchanged(self):
+        """Callers that pass no pages still get a valid posts-only sitemap."""
+        posts = [{"slug": "2026-06-15-hello", "date": "2026-06-15"}]
+        sitemap_url(posts, self.test_output, self.config)
+
+        content = (self.test_output / "sitemap.xml").read_text()
+        self.assertIn("2026-06-15-hello.html", content)
+        self.assertEqual(content.count("<url>"), 2)
+
     def test_sitemap_xml_structure(self):
         """Test sitemap.xml has proper structure."""
         posts = [

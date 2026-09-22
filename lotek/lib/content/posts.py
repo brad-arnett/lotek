@@ -6,6 +6,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from lotek.lib.content.render import md_to_html, render, render_wrap
 from lotek.lib.content.frontmatter import parse_frontmatter
+from lotek.lib.content.report import RenderReport
+from lotek.lib.content.warp import commit_warp, digest
 from lotek.lib.util.logger import log
 
 # Default batch size for parallel processing
@@ -37,14 +39,21 @@ def _render_single_post(args):
         page_type="article",
     )
     (posts_dir / f"{post['slug']}.html").write_text(page)
+    # only now is the post genuinely built -- record it so the next build skips
+    # it. commit the hash of the body we rendered, not whatever is on disk now.
+    commit_warp(dirs, post["path"], "posts", post.get("hash"))
     elapsed = time.perf_counter() - start
     short_title = post["title"] if len(post["title"]) < 20 else post["title"][0:17] + "..."
     log.debug("%s done in %.2fs", short_title, elapsed)
 
 def _render_batch(args, batch, posts_dir):
-    """Render a batch of posts concurrently."""
+    """Render a batch of posts concurrently.
+
+    Returns how many posts failed, so the build can refuse to report success.
+    """
     dirs, config = args
     batch_posts = list(batch)
+    failures = 0
     with ThreadPoolExecutor(max_workers=len(batch_posts)) as executor:
         futures = [
             executor.submit(
@@ -57,17 +66,23 @@ def _render_batch(args, batch, posts_dir):
             try:
                 future.result()
             except Exception as e:
-                log.warning("Failed to render post: %s", e)
+                failures += 1
+                log.error("Failed to render post: %s", e)
+    return failures
 
 
 def generate_posts_parallel(dirs, config, posts, out):
-    """Render posts in parallel using concurrent execution."""
+    """Render posts in parallel using concurrent execution.
+
+    Returns a RenderReport carrying the posts handed to it and how many of
+    them failed to render.
+    """
 
     posts_dir = out / "posts"
     posts_dir.mkdir(exist_ok=True)
 
     if not posts:
-        return
+        return RenderReport([], 0)
 
     # Split posts into batches
     batch_size = DEFAULT_BATCH_SIZE
@@ -77,16 +92,20 @@ def generate_posts_parallel(dirs, config, posts, out):
 
     args = (dirs, config)
 
+    failures = 0
     with ThreadPoolExecutor(max_workers=len(batches)) as executor:
         futures = [
             executor.submit(_render_batch, args, batch, posts_dir) for batch in batches
         ]
         for future in as_completed(futures):
             try:
-                future.result()
+                failures += future.result()
             except Exception as e:
+                # the batch itself died, so none of its posts rendered
+                failures += 1
                 log.error("Failed to render batch: %s", e)
                 log.exc(e)
+    return RenderReport(posts, failures)
 
 
 def load_posts(dirs, config, posts_dir=None):
@@ -98,8 +117,10 @@ def load_posts(dirs, config, posts_dir=None):
     if config.features.skip_future:
         today = datetime.now(ZoneInfo(config.rss.timezone)).date()
         for path in sorted(posts_dir.glob("*.md"), reverse=True):
-            text = path.read_text()
-            meta, body = parse_frontmatter(text)
+            # read once and keep the digest: it describes the body we carry,
+            # which is what actually gets rendered
+            raw = path.read_bytes()
+            meta, body = parse_frontmatter(raw.decode())
             post_date_str = meta.get("date", "")
             post_date = None
             try:
@@ -124,14 +145,15 @@ def load_posts(dirs, config, posts_dir=None):
                     "date": post_date_str,
                     "desc": meta.get("desc", ""),
                     "body": body,
+                    "hash": digest(raw),
                 }
             )
         return posts
 
     # When skip_future is disabled, include all posts (no date filtering)
     for path in sorted(posts_dir.glob("*.md"), reverse=True):
-        text = path.read_text()
-        meta, body = parse_frontmatter(text)
+        raw = path.read_bytes()
+        meta, body = parse_frontmatter(raw.decode())
         # skip if publish is explicitly false (or not set in stub)
         if meta.get("publish", "").lower() == "false":
             continue
@@ -143,6 +165,7 @@ def load_posts(dirs, config, posts_dir=None):
                 "date": meta.get("date", ""),
                 "desc": meta.get("desc", ""),
                 "body": body,
+                "hash": digest(raw),
             }
         )
     return posts

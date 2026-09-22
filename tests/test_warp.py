@@ -5,7 +5,15 @@ from pathlib import Path
 import tempfile
 
 from lotek.lib.config.dirs import Dirs
-from lotek.lib.content.warp import Warp, warp_content
+from lotek.lib.content.warp import (
+    Warp,
+    warp_content,
+    commit_warp,
+    content_path,
+    env_digest,
+    env_changed,
+    commit_env,
+)
 from lotek.lib.config.site_config import load_config
 
 
@@ -45,12 +53,41 @@ class TestWarp:
         test_file = tmp_path / "test.md"
         test_file.write_text("# Test\n\nContent here.\n")
 
-        # First call creates hash
-        warp.can_warp(test_file, "posts")
+        # a successful render records the hash
+        warp.commit(test_file, "posts")
 
-        # Second call should return True (hash matches)
+        # now it can be warped past
         result = warp.can_warp(test_file, "posts")
         assert result is True
+
+    def test_can_warp_does_not_record_hash(self, tmp_path):
+        """can_warp must be a pure read -- only commit() writes a hash."""
+        dirs = get_test_dirs(tmp_path)
+        warp = Warp(dirs)
+
+        test_file = tmp_path / "test.md"
+        test_file.write_text("# Test\n\nContent here.\n")
+
+        # checking repeatedly never marks the file clean, because it was
+        # never actually rendered
+        assert warp.can_warp(test_file, "posts") is False
+        assert warp.can_warp(test_file, "posts") is False
+        assert not (dirs.LOTEK_WARP_POSTS / "test").exists()
+
+    def test_missing_output_forces_rebuild(self, tmp_path):
+        """A matching hash is not enough if the rendered file is gone."""
+        dirs = get_test_dirs(tmp_path)
+        warp = Warp(dirs)
+
+        test_file = tmp_path / "test.md"
+        test_file.write_text("# Test\n\nContent here.\n")
+        warp.commit(test_file, "posts")
+
+        out_path = tmp_path / "test.html"
+        assert warp.can_warp(test_file, "posts", out_path) is False
+
+        out_path.write_text("<h1>Test</h1>")
+        assert warp.can_warp(test_file, "posts", out_path) is True
 
     def test_file_changed_after_edit_returns_false(self, tmp_path):
         """Test that can_warp returns False when file is modified."""
@@ -61,8 +98,8 @@ class TestWarp:
         test_file = tmp_path / "test.md"
         test_file.write_text("# Test\n\nContent here.\n")
 
-        # First call creates hash
-        warp.can_warp(test_file, "posts")
+        # First build records the hash
+        warp.commit(test_file, "posts")
 
         # Modify the file
         test_file.write_text("# Test\n\nModified content.\n")
@@ -111,6 +148,14 @@ class TestWarp:
         assert dirs.LOTEK_WARP_POSTS.exists()
 
 
+def build_all(dirs, items, content_type):
+    """stand in for a build: warp the clean ones, 'render' the rest."""
+    buildable = warp_content(dirs, items, content_type)
+    for item in buildable:
+        commit_warp(dirs, content_path(item), content_type)
+    return buildable
+
+
 class TestWarpContent:
     """Test warp_content function."""
 
@@ -124,13 +169,27 @@ class TestWarpContent:
         post2 = tmp_path / "post2.md"
         post2.write_text("# Post 2\n\nContent 2.\n")
 
-        # First build creates hashes
-        buildable = warp_content(dirs, [post1, post2], "posts")
+        # First build renders both and records hashes
+        buildable = build_all(dirs, [post1, post2], "posts")
         assert len(buildable) == 2
 
         # Second call should return empty list (all can warp)
         buildable = warp_content(dirs, [post1, post2], "posts")
         assert len(buildable) == 0
+
+    def test_failed_render_is_retried(self, tmp_path):
+        """A post that never renders stays dirty instead of being skipped forever."""
+        dirs = get_test_dirs(tmp_path)
+
+        post = tmp_path / "post1.md"
+        post.write_text("# Post 1\n\nContent 1.\n")
+
+        # build attempt 1: warp hands it over, but the render blows up so
+        # nothing is committed
+        assert warp_content(dirs, [post], "posts") == [post]
+
+        # build attempt 2: still dirty
+        assert warp_content(dirs, [post], "posts") == [post]
 
     def test_some_posts_changed(self, tmp_path):
         """Test that warp_content returns changed posts only."""
@@ -143,7 +202,7 @@ class TestWarpContent:
         post2.write_text("# Post 2\n\nContent 2.\n")
 
         # First build creates hashes
-        warp_content(dirs, [post1, post2], "posts")
+        build_all(dirs, [post1, post2], "posts")
 
         # Modify post1
         post1.write_text("# Post 1\n\nModified 1.\n")
@@ -165,7 +224,7 @@ class TestWarpContent:
         post2.write_text("# Post 2\n\n")
 
         # First build
-        warp_content(dirs, [post1, post_dict], "posts")
+        build_all(dirs, [post1, post_dict], "posts")
 
         # Modify post1
         post1.write_text("# Post 1\n\nModified\n")
@@ -182,12 +241,34 @@ class TestWarpContent:
         page = tmp_path / "page.md"
         page.write_text("# Page\n\n")
 
-        buildable = warp_content(dirs, [page], "pages")
+        buildable = build_all(dirs, [page], "pages")
         assert len(buildable) == 1
 
         # Second call should be empty
         buildable = warp_content(dirs, [page], "pages")
         assert len(buildable) == 0
+
+    def test_out_path_for_rebuilds_missing_output(self, tmp_path):
+        """A deleted output file brings its page back on the next build."""
+        dirs = get_test_dirs(tmp_path)
+
+        page = tmp_path / "page.md"
+        page.write_text("# Page\n\n")
+        out = tmp_path / "out"
+        out.mkdir()
+
+        def out_path_for(p):
+            return out / f"{p.stem}.html"
+
+        build_all(dirs, [page], "pages")
+        (out / "page.html").write_text("<h1>Page</h1>")
+
+        # clean: hash matches and the artifact is there
+        assert warp_content(dirs, [page], "pages", out_path_for) == []
+
+        # someone wipes the output directory
+        (out / "page.html").unlink()
+        assert warp_content(dirs, [page], "pages", out_path_for) == [page]
 
     def test_empty_posts_list(self, tmp_path):
         """Test warp_content with empty posts list."""
@@ -195,3 +276,51 @@ class TestWarpContent:
 
         buildable = warp_content(dirs, [], "posts")
         assert buildable == []
+
+
+class TestEnvFingerprint:
+    """Template and config changes must invalidate the whole cache."""
+
+    def test_missing_fingerprint_is_a_change(self, tmp_path):
+        dirs = get_test_dirs(tmp_path)
+        assert env_changed(dirs, env_digest(dirs)) is True
+
+    def test_committed_fingerprint_is_stable(self, tmp_path):
+        dirs = get_test_dirs(tmp_path)
+        env = env_digest(dirs)
+        commit_env(dirs, env)
+        assert env_changed(dirs, env_digest(dirs)) is False
+
+    def test_edited_template_changes_fingerprint(self, tmp_path):
+        dirs = get_test_dirs(tmp_path)
+        dirs.TEMPLATES.mkdir(parents=True, exist_ok=True)
+        (dirs.TEMPLATES / "post.html").write_text("<article>[[CONTENT]]</article>")
+        commit_env(dirs, env_digest(dirs))
+
+        (dirs.TEMPLATES / "post.html").write_text("<div>[[CONTENT]]</div>")
+        assert env_changed(dirs, env_digest(dirs)) is True
+
+    def test_new_template_changes_fingerprint(self, tmp_path):
+        dirs = get_test_dirs(tmp_path)
+        dirs.TEMPLATES.mkdir(parents=True, exist_ok=True)
+        commit_env(dirs, env_digest(dirs))
+
+        (dirs.TEMPLATES / "page.html").write_text("<article>[[CONTENT]]</article>")
+        assert env_changed(dirs, env_digest(dirs)) is True
+
+    def test_edited_config_changes_fingerprint(self, tmp_path):
+        dirs = get_test_dirs(tmp_path)
+        config = dirs.CWD / "site-config.toml"
+        commit_env(dirs, env_digest(dirs))
+
+        config.write_text(config.read_text() + '\n# nav tweak\n')
+        assert env_changed(dirs, env_digest(dirs)) is True
+
+    def test_content_edit_does_not_change_fingerprint(self, tmp_path):
+        """content is tracked per-file; it must not invalidate everything"""
+        dirs = get_test_dirs(tmp_path)
+        dirs.CONTENT_POSTS.mkdir(parents=True, exist_ok=True)
+        commit_env(dirs, env_digest(dirs))
+
+        (dirs.CONTENT_POSTS / "hello.md").write_text("# Hello\n")
+        assert env_changed(dirs, env_digest(dirs)) is False

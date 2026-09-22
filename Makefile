@@ -1,9 +1,9 @@
 .PHONY: install dev test clean dist publish
 
-install:
+install: clean
 	pip install . --break-system-packages
 
-dev:
+dev: clean
 	pip install -e ".[dev]"
 
 test:

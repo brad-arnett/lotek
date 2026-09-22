@@ -1,7 +1,6 @@
 from types import SimpleNamespace
 import subprocess
 import shutil
-import sys
 from lotek.lib.util.logger import log
 from lotek.lib.content.highlight import process_code_blocks
 
@@ -19,8 +18,9 @@ def md_to_html(dirs, text, config):
             check=False,
         )
         if result.returncode != 0:
-            log.error("pandoc: %s", result.stderr.decode())
-            sys.exit(1)
+            # raise rather than sys.exit: this runs on worker threads, where
+            # SystemExit escapes the batch handlers and kills the build outright
+            raise RuntimeError(f"pandoc failed: {result.stderr.decode().strip()}")
         return result.stdout.decode()
     else:
         import markdown as md
