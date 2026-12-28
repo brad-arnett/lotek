@@ -9,14 +9,18 @@ from lotek.lib.config.site_config import load_config
 
 
 def get_watched_files():
-    """Return dict of {filepath: mtime} for content/ and static/ files."""
+    """Return dict of {filepath: mtime} for everything that shapes the site.
+
+    That's content/, static/ and templates/, plus site-config.toml.
+    """
     files = {}
-    for p in Path("content").rglob("*"):
-        if p.is_file():
-            files[str(p)] = p.stat().st_mtime
-    for p in Path("static").rglob("*"):
-        if p.is_file():
-            files[str(p)] = p.stat().st_mtime
+    for folder in ("content", "static", "templates"):
+        for p in Path(folder).rglob("*"):
+            if p.is_file():
+                files[str(p)] = p.stat().st_mtime
+    config = Path("site-config.toml")
+    if config.is_file():
+        files[str(config)] = config.stat().st_mtime
     return files
 
 
@@ -63,7 +67,12 @@ def cmd_serve(dirs, _config, port=8000):
         while True:
             current_files = get_watched_files()
             if last_files is None or check_for_changes(current_files, last_files):
-                rebuild()
+                try:
+                    rebuild()
+                except Exception as e:  # pylint: disable=broad-exception-caught
+                    # a half-finished edit shouldn't take the server down;
+                    # the next save gets another go
+                    log.error("Build failed: %s", e)
             last_files = current_files
             time.sleep(1)
     except KeyboardInterrupt:
