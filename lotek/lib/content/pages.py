@@ -3,6 +3,7 @@
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from lotek.lib.content.render import render, render_wrap, md_to_html
+from lotek.lib.content.excerpt import excerpt
 from lotek.lib.content.frontmatter import parse_frontmatter
 from lotek.lib.content.report import RenderReport
 from lotek.lib.content.warp import warp_content, commit_warp, digest
@@ -42,7 +43,7 @@ def _render_single_page(args):
         config,
         content,
         f"{title} -- {config.site.title}",
-        desc=meta.get("desc", ""),
+        desc=meta.get("desc", "") or excerpt(html),
         url=f"{config.site.url}/{slug}.html",
     )
     (out_dir / f"{slug}.html").write_text(page)

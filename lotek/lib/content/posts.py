@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from lotek.lib.content.render import md_to_html, render, render_wrap
+from lotek.lib.content.excerpt import excerpt
 from lotek.lib.content.frontmatter import parse_frontmatter
 from lotek.lib.content.report import RenderReport
 from lotek.lib.content.warp import commit_warp, digest
@@ -34,7 +35,7 @@ def _render_single_post(args):
         config,
         content,
         f"{post['title']} -- {config.site.title}",
-        desc=post["desc"],
+        desc=post["desc"] or excerpt(html),
         url=post_url,
         page_type="article",
     )
