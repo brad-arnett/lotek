@@ -54,8 +54,14 @@ class TestGeneratePages(unittest.TestCase):
         html = (self.out / "colophon.html").read_text()
         self.assertIn('<meta name="description" content="How this is made">', html)
 
-    def test_page_falls_back_to_site_desc(self):
-        self.write_page("plain", "---\ntitle: Plain\n---\n\nNo desc here.\n")
+    def test_page_falls_back_to_opening_text(self):
+        self.write_page("plain", "---\ntitle: Plain\n---\n\nNo *desc* here.\n")
+        generate_pages_parallel(self.dirs, self.config, self.out)
+        html = (self.out / "plain.html").read_text()
+        self.assertIn('<meta name="description" content="No desc here.">', html)
+
+    def test_page_without_text_falls_back_to_site_desc(self):
+        self.write_page("plain", "---\ntitle: Plain\n---\n\n# Only a heading\n")
         generate_pages_parallel(self.dirs, self.config, self.out)
         html = (self.out / "plain.html").read_text()
         self.assertIn(
