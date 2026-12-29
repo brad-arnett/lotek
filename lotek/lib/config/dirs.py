@@ -13,6 +13,7 @@ class Dirs:
         self.LOTEK_WARP = self.LOTEK / "warp"
         self.LOTEK_WARP_PAGES = self.LOTEK_WARP / "pages"
         self.LOTEK_WARP_POSTS = self.LOTEK_WARP / "posts"
+        self.LOTEK_IMAGES = self.LOTEK / "images"
 
         self.CONTENT = self.CWD / "content"
         self.CONTENT_POSTS = self.CONTENT / "posts"
@@ -20,6 +21,7 @@ class Dirs:
 
         self.STATIC = self.CWD / "static"
         self.IMAGES = self.CWD / "static" / "img"
+        self.MEDIA = self.CWD / "static" / "media"
         self.TEMPLATES = self.CWD / "templates"
 
         self.OUTPUT = self.CWD / "output"

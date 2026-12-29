@@ -13,6 +13,7 @@ from lotek.lib.content.index import generate_index_landing
 from lotek.lib.content.static import wipe_and_copy_to_output_dir
 from lotek.lib.util.logger import log
 from lotek.lib.content.warp import warp_content, env_digest, env_changed, commit_env
+from lotek.plugins.images import compress_images, install_images
 from lotek.plugins.rss import generate_rss
 from lotek.plugins.robots import generate_robots
 
@@ -26,12 +27,16 @@ def build(dirs, config):
     dirs.LOTEK.mkdir(exist_ok=True)
     init_formatter(dirs, config)
 
-    # warp hashes describe content files only.  If the templates or config
-    # changed, every page's output is stale no matter how clean its markdown
+    images = {}
+    if config.features.compress_images:
+        images = measure(compress_images, dirs, stage_name="compress images")
+
+    # warp hashes describe content files only.  If the templates, config or set
+    # of compressed images changed, every page's output is stale no matter how clean its markdown
     # looks, so stand warp down for this run.
-    env = env_digest(dirs)
+    env = env_digest(dirs, images)
     if config.lotek.warp and env_changed(dirs, env):
-        log.info("templates or config changed, rebuilding everything")
+        log.info("templates, config or images changed, rebuilding everything")
         config.lotek.warp = False
 
     posts = load_posts(dirs, config)
@@ -71,6 +76,8 @@ def build(dirs, config):
         measure(generate_rss, dirs, config, live_posts, out, stage_name="rss")
     measure(generate_index_landing, dirs, config, live_posts, out, stage_name="index")
     measure(wipe_and_copy_to_output_dir, dirs, out, stage_name="static")
+    if images:
+        measure(install_images, config, images, out, stage_name="images")
     log.info("built %s posts", len(live_posts))
 
     last_file = out / "_last"

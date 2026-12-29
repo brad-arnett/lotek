@@ -146,13 +146,16 @@ def _env_sources(dirs):
     return sources
 
 
-def env_digest(dirs) -> str:
-    """fingerprint the templates and config this build will render through"""
+def env_digest(dirs, images=()) -> str:
+    """fingerprint the templates and config this build will render through, and
+    the names of the images it links to as webp"""
     running = hashlib.sha256()
     for path in _env_sources(dirs):
         # include the name so moving a file between template dirs still counts
         running.update(path.name.encode())
         running.update(path.read_bytes())
+    for name in images:
+        running.update(name.encode())
     return running.hexdigest()
 
 

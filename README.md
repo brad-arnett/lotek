@@ -82,6 +82,7 @@ Site settings live in `site-config.toml`:
     robotstxt = true     # robots.txt + sitemap generation
     rss = true           # RSS feed generation
     skip_future = true   # exclude posts with dates > today
+    compress_images = false   # shrink images to webp, see below
 
     [site.rss]
     limit = 10
@@ -101,6 +102,17 @@ Site settings live in `site-config.toml`:
     href = "/about.html"
 
 Nav links are ordered and fully configurable. Add, remove, or reorder `[[site.nav]]` blocks to change what appears in the header. If no nav is configured, the defaults (index, about, rss) are used.
+
+## images
+
+Off by default, because it needs Pillow:
+
+    pip install lotek[images]
+
+Then set `compress_images = true` under `[site.features]`. PNGs and JPEGs in `static/media/` become webp in `output/`, and links to them are updated to match. Your originals and your markdown are left alone, and so is any image webp wouldn't shrink.
+
+    static/media/     images used in posts and pages, compressed
+    static/img/       logos and other site images, copied as they are
 
 ## deploy
 
